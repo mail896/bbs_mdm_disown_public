@@ -804,6 +804,13 @@ function jamf_unenroll_by_serial(
                 ? 'Gerät ist nur im Jamf-Trash sichtbar; die Profilentfernung ist damit nicht bewiesen.'
                 : 'Gerät wurde in Jamf weder aktiv noch im Trash eindeutig gefunden.',
             'observation' => $before,
+            // Persist what was actually observed so the stored location stays truthful.
+            'observed_location' => (!empty($before['trash_lookup_ok']) && !empty($trash['found']))
+                ? 'trash'
+                : (!empty($before['trash_lookup_ok']) ? 'missing' : 'unknown'),
+            'observed_is_managed' => !empty($trash['found']) ? ($trash['is_managed'] ?? null) : null,
+            'active_absent' => true,
+            'trash_observed' => !empty($before['trash_lookup_ok']) && !empty($trash['found']),
         ];
     }
 

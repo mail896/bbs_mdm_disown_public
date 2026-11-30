@@ -3,6 +3,8 @@ require __DIR__ . '/auth.php';
 disown_require_admin();
 require __DIR__ . '/db.php';
 require_once __DIR__ . '/notify.php';
+require_once __DIR__ . '/jamf.php';
+require_once __DIR__ . '/jamf_override.php';
 
 $currentAdminUser = disown_current_admin_user();
 $canWrite = disown_can_write();
@@ -608,6 +610,34 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 disown_log_audit_action($mysqli, 0, 'SETTINGS_REQUEST_DELETE_DENIED', $currentAdminUser, 'Antragslöschung #' . $deleteRequestId . ' abgewiesen: ' . $e->getMessage());
                 $result['output'] = $e->getMessage();
             }
+        }
+
+        $_SESSION['settings_tool_result'] = $result;
+        header('Location: ' . settings_url(['tab' => 'system', 'tool_result' => '1']));
+        exit;
+    } elseif ($action === 'jamf_manual_override') {
+        $activeTab = 'system';
+        $overrideRequestId = (int) ($_POST['request_id'] ?? 0);
+        $result = ['title' => 'Jamf-Override', 'ok' => false, 'output' => ''];
+
+        if (!settings_critical_active()) {
+            disown_log_audit_action($mysqli, 0, 'JAMF_MANUAL_OVERRIDE_DENIED', $currentAdminUser, 'Jamf-Override ohne aktiven Critical Mode abgewiesen.');
+            $result['output'] = 'Critical Mode ist nicht aktiv oder abgelaufen.';
+        } elseif (($_POST['confirm_jamf_override'] ?? '') !== '1') {
+            $result['output'] = 'Bitte bestätige ausdrücklich, dass das Gerät manuell aus Jamf entfernt wurde.';
+        } else {
+            $applied = disown_apply_jamf_manual_override(
+                $mysqli,
+                $overrideRequestId,
+                (string) $currentAdminUser,
+                (string) ($_POST['override_reason'] ?? ''),
+                static fn(string $serial): array => jamf_observe_serial($serial)
+            );
+            if (!$applied['ok']) {
+                disown_log_audit_action($mysqli, max(0, $overrideRequestId), 'JAMF_MANUAL_OVERRIDE_DENIED', $currentAdminUser, 'Jamf-Override abgewiesen: ' . $applied['message']);
+            }
+            $result['ok'] = $applied['ok'];
+            $result['output'] = $applied['message'];
         }
 
         $_SESSION['settings_tool_result'] = $result;
@@ -1241,6 +1271,35 @@ $brokerTokenUntil = trim((string) ($notifyConfig['RELEASE_BROKER_TOKEN_EXPIRES']
                                 <span>Endgültige Löschung bestätigen</span>
                             </label>
                             <button class="button button-danger" type="submit" <?=$canWrite ? '' : 'disabled'?>>Antrag löschen</button>
+                        </form>
+                    <?php else: ?>
+                        <a class="button button-secondary" href="<?=settings_h(settings_url(['tab' => 'security']))?>">Critical Mode entsperren</a>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <div class="maintenance-card danger request-delete-tool jamf-override-tool">
+                <div>
+                    <strong>Jamf-Override für manuell entfernte Geräte</strong>
+                    <span>Nur wenn ein Gerät (z. B. defekt) schon vor DISOWN manuell in den Jamf-Trash verschoben wurde und der Antrag deshalb festhängt. DISOWN prüft Jamf erneut nur lesend, schreibt nichts nach Jamf und dokumentiert die Begründung im Audit. Danach im Adminportal „Freigabe fortsetzen“.</span>
+                </div>
+                <div class="maintenance-command">
+                    <?php if ($criticalActive): ?>
+                        <form method="post" class="critical-delete-form jamf-override-form" onsubmit="return confirm('Override für den eingegebenen Antrag wirklich dokumentieren? Danach ist die ASM/ADE-Freigabe ohne Jamf-Verifikation möglich.')">
+                            <input type="hidden" name="csrf_token" value="<?=settings_h($_SESSION['csrf_token'])?>">
+                            <input type="hidden" name="settings_action" value="jamf_manual_override">
+                            <label class="delete-id-field">
+                                <span>Antrag-ID</span>
+                                <input type="number" name="request_id" min="1" inputmode="numeric" required oninvalid="this.setCustomValidity('Bitte gib eine gültige Antrag-ID ein.')" oninput="this.setCustomValidity('')">
+                            </label>
+                            <label class="delete-id-field jamf-override-reason">
+                                <span>Begründung</span>
+                                <input type="text" name="override_reason" minlength="<?=DISOWN_JAMF_OVERRIDE_REASON_MIN?>" maxlength="<?=DISOWN_JAMF_OVERRIDE_REASON_MAX?>" required placeholder="z. B. Gerät defekt, manuell in Jamf entfernt" oninvalid="this.setCustomValidity('Bitte gib eine Begründung mit mindestens <?=DISOWN_JAMF_OVERRIDE_REASON_MIN?> Zeichen ein.')" oninput="this.setCustomValidity('')">
+                            </label>
+                            <label class="confirmation-check">
+                                <input type="checkbox" name="confirm_jamf_override" value="1" required oninvalid="this.setCustomValidity('Bitte bestätige die manuelle Entfernung.')" onchange="this.setCustomValidity('')">
+                                <span>Gerät wurde manuell aus Jamf entfernt</span>
+                            </label>
+                            <button class="button button-danger" type="submit" <?=$canWrite ? '' : 'disabled'?>>Override dokumentieren</button>
                         </form>
                     <?php else: ?>
                         <a class="button button-secondary" href="<?=settings_h(settings_url(['tab' => 'security']))?>">Critical Mode entsperren</a>
