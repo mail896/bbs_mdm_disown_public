@@ -7,7 +7,7 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-require __DIR__ . '/../db.php';
+require (getenv('DISOWN_TEST_DB_BOOTSTRAP') ?: __DIR__ . '/../db.php');
 require __DIR__ . '/../workflow_store.php';
 
 $assertions = 0;

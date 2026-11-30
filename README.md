@@ -11,7 +11,7 @@ Aktuelle Regeln, Migration, Cron und Tests: [Apple-Freigabe und Jamf-Nacharbeit]
 ## Stand
 
 - Version: `2.6`
-- Datum: `20. Oktober 2026`
+- Datum: `30. November 2026`
 - Produktionspfad: `/var/www/sicher.bbs-einbeck.de/disown`
 - Entwicklungszweig: `/var/www/sicher.bbs-einbeck.de/disown-dev`
 - Public-Demo: neutralisierte Variante ohne Zugangsdaten und ohne lokale Projekt-State-Dateien
@@ -22,6 +22,7 @@ Aktuelle Regeln, Migration, Cron und Tests: [Apple-Freigabe und Jamf-Nacharbeit]
 - Schutzseite fuer schulische Leih-/Koffergeraete, damit diese nicht versehentlich freigegeben werden.
 - Adminportal mit beruhigter Auto-Suche, Statusfiltern, Bulk-Verarbeitung, Kennzahlen, Jahresverlauf und Jamf-Lizenztrend.
 - Admin-Sonderfreigabe fuer defekte Geraete per Seriennummer, mit bewusster Einzelfall-Pruefung und ohne Bulk/WebClip-Bypass.
+- Jamf-Override für Geräte, die schon vor DISOWN manuell in den Jamf-Trash verschoben wurden: Einstellungen → System → Werkzeuge, nur mit Critical Mode, Begründung, Bestätigung und read-only Jamf-Gegenprüfung; DISOWN schreibt dabei nichts nach Jamf, der Override verfällt bei erneuter Aktivität in Jamf.
 - Release-Broker-Status inklusive ADE-Token-Ablauf im Admin-Dashboard.
 - Zustandsbasierter Jamf-Unenroll mit strenger Antwortprüfung, read-only Post-Condition, Pending-/Retry-Zustand und Wiederanmeldungserkennung.
 - Automatische ASM/ADE-Freigabe per Apple School Manager Public API und lokalem NanoDEP Release Broker.
@@ -71,6 +72,8 @@ Die alte Spalte `asm_manual_done` bleibt aus Kompatibilitaetsgruenden bestehen, 
 ## Admin-Sonderfreigabe
 
 Der seltene Sonderweg fuer defekte Geraete liegt im Adminportal unten vor dem Footer. Admins pruefen zuerst die Seriennummer gegen Jamf, kontrollieren Name und E-Mail-Adressen und legen danach nur einen lokalen Antrag an. Jamf-Unenroll, ASM/ADE-Freigabe und Mail laufen anschliessend ueber die normale Tabellenzeile.
+
+Liefert Jamf keine E-Mail-Adresse, weist die Vorschau darauf hin: Die Abschlussmail geht später nur an Adressen, die am Antrag hinterlegt sind. Lag ein defektes Gerät schon vor DISOWN im Jamf-Trash, kann es keine Jamf-Verifikation mehr geben; dafür dokumentiert ein Admin unter Einstellungen → System → Werkzeuge einen Jamf-Override und setzt danach in der Tabellenzeile mit „Freigabe fortsetzen“ fort.
 
 Nur dieser Admin-Sonderweg darf den Schulgeraete-Blocker bewusst ueberspringen. WebClip, normale Antraege und Bulk bleiben gegen schulische Leih-/Koffergeraete geschuetzt.
 
@@ -187,6 +190,7 @@ Danach den read-only Wiederanmeldungs-Check als Cronjob einrichten und die in [d
 ## Historie
 
 - `2.6`: Verifizierbarer Jamf-Zustandsautomat mit Pending-/Retry-/Manual-Status, asynchronem Abschluss, sicherem Bulk-Gating, automatischer ASM/ADE-Fortsetzung nur nach Verifikation, nicht-blockierendem Mailfehler und read-only Wiederanmeldungserkennung.
+- `2.6` Nachpflege 2026-11-30: Jamf-Override für manuell getrashte Geräte (Critical Mode, Begründung, Audit `JAMF_MANUAL_OVERRIDE`, Migration `20261130_add_jamf_manual_override.php`); abgelehnte Abschlussmails nennen die echte Ursache (z. B. Adresse nicht am Antrag hinterlegt); Admin-Sonderfreigabe warnt, wenn Jamf keine E-Mail-Adresse liefert; ADE-Sync mit Zeitstempeln und ohne Abbruch bei Einzelfehlern.
 - `2.4`: Einstellungsportal mit E-Mail-Push-, SMTP-, Job-, Sicherheits- und Systembereichen; Critical Mode schützt Root-Helper-Aktionen mit separatem Kennwort, kurzer Laufzeit und Audit-Log.
 - `2.4` Nachpflege: Vollständig unbearbeitete Fehlanträge können ausschließlich unter Einstellungen → System → Werkzeuge mit Critical Mode, Antrag-ID und Bestätigung gelöscht werden; die Löschung bleibt im Audit-Log dokumentiert.
 - `2.4` Nachpflege 2026-08-21: Reine E-Mail-Push-Ereignisse gelten bei der Antragslöschung nicht mehr als Bearbeitung. Workflowstatus, Fehler, Klärfälle und alle nicht ausdrücklich tolerierten Auditaktionen sperren die Löschung weiterhin.
