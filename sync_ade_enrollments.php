@@ -20,10 +20,17 @@ $days = max(1, (int) ($options['days'] ?? 30));
 $limit = max(1, min(100, (int) ($options['limit'] ?? 100)));
 $serialFilter = strtoupper(trim((string) ($options['serial'] ?? '')));
 
-$token = ade_asm_access_token();
-$devices = $serialFilter !== ''
-    ? array_values(array_filter(ade_asm_recent_devices($token, 3650, $limit), static fn (array $device): bool => $device['serial'] === $serialFilter))
-    : ade_asm_recent_devices($token, $days, $limit);
+echo '[' . date('Y-m-d H:i:s') . "] ADE-Sync gestartet (Tage: {$days}, Limit: {$limit}" . ($serialFilter !== '' ? ", Seriennummer: {$serialFilter}" : '') . ")\n";
+
+try {
+    $token = ade_asm_access_token();
+    $devices = $serialFilter !== ''
+        ? array_values(array_filter(ade_asm_recent_devices($token, 3650, $limit), static fn (array $device): bool => $device['serial'] === $serialFilter))
+        : ade_asm_recent_devices($token, $days, $limit);
+} catch (Throwable $e) {
+    fwrite(STDERR, '[' . date('Y-m-d H:i:s') . '] ADE-Sync abgebrochen: ' . $e->getMessage() . "\n");
+    exit(1);
+}
 
 $stats = [
     'asm' => count($devices),
@@ -33,7 +40,9 @@ $stats = [
     'jamf_active' => 0,
     'jamf_trash' => 0,
     'jamf_missing' => 0,
+    'device_errors' => 0,
 ];
+$firstDeviceError = '';
 
 foreach ($devices as $device) {
     $serial = strtoupper(trim((string) ($device['serial'] ?? '')));
@@ -41,8 +50,17 @@ foreach ($devices as $device) {
         continue;
     }
 
-    $assignedServer = ade_asm_assigned_server($token, $serial) ?? ade_existing_assigned_server($mysqli, $serial);
-    $jamfDevice = ade_jamf_device_by_serial($serial);
+    try {
+        $assignedServer = ade_asm_assigned_server($token, $serial) ?? ade_existing_assigned_server($mysqli, $serial);
+        $jamfDevice = ade_jamf_device_by_serial($serial);
+    } catch (Throwable $e) {
+        // One failing lookup must not abort the whole read-only sync; keep the stored row unchanged.
+        $stats['device_errors']++;
+        if ($firstDeviceError === '') {
+            $firstDeviceError = $serial . ': ' . $e->getMessage();
+        }
+        continue;
+    }
     if ($jamfDevice) {
         $stats['jamf_seen']++;
         if (($jamfDevice['jamf_state'] ?? '') === 'trash') {
@@ -78,13 +96,16 @@ foreach ($devices as $device) {
     }
 }
 
-echo "ADE-Sync abgeschlossen\n";
+echo '[' . date('Y-m-d H:i:s') . "] ADE-Sync abgeschlossen\n";
 echo "ASM-Geräte: {$stats['asm']}\n";
 echo "Neu: {$stats['inserted']}\n";
 echo "Aktualisiert: {$stats['updated']}\n";
 echo "Jamf aktiv: {$stats['jamf_active']}\n";
 echo "Jamf Trash: {$stats['jamf_trash']}\n";
 echo "Jamf n/a: {$stats['jamf_missing']}\n";
+if ($stats['device_errors'] > 0) {
+    echo "Gerätefehler (übersprungen, Bestand unverändert): {$stats['device_errors']}; erster: {$firstDeviceError}\n";
+}
 
 function ade_existing_id(mysqli $mysqli, string $serial): ?int
 {

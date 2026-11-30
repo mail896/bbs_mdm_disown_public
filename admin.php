@@ -223,7 +223,9 @@ function load_request_for_action($mysqli, int $requestId): ?array
     $stmt = $mysqli->prepare(
         "SELECT id, serial, full_name, username, email, private_email, class_name, device_name,
                 jamf_unenrolled, jamf_unenroll_state, jamf_command_accepted_at, jamf_check_attempts,
-                jamf_command_status, jamf_observed_location, asm_manual_done, mail_sent, completed_by, user_agent
+                jamf_command_status, jamf_observed_location, jamf_reenrollment_detected_at,
+                jamf_manual_override_at, jamf_manual_override_by, jamf_manual_override_reason,
+                asm_manual_done, mail_sent, completed_by, user_agent
          FROM requests
          WHERE id = ?"
     );
@@ -244,7 +246,9 @@ function load_open_request_by_serial(mysqli $mysqli, string $serial): ?array
     $stmt = $mysqli->prepare(
         "SELECT id, serial, full_name, username, email, private_email, class_name, device_name,
                 jamf_unenrolled, jamf_unenroll_state, jamf_command_accepted_at, jamf_check_attempts,
-                jamf_command_status, jamf_observed_location, asm_manual_done, mail_sent, completed_by, user_agent
+                jamf_command_status, jamf_observed_location, jamf_reenrollment_detected_at,
+                jamf_manual_override_at, jamf_manual_override_by, jamf_manual_override_reason,
+                asm_manual_done, mail_sent, completed_by, user_agent
          FROM requests
          WHERE UPPER(serial) = UPPER(?)
            AND status = 'offen'
@@ -365,7 +369,9 @@ function load_bulk_requests($mysqli, array $ids): array
     $result = $mysqli->query(
         "SELECT id, serial, full_name, class_name, username, email, private_email, device_name, completed_by,
                 jamf_unenrolled, jamf_unenroll_state, jamf_command_accepted_at, jamf_check_attempts,
-                jamf_command_status, jamf_observed_location, asm_manual_done, mail_sent
+                jamf_command_status, jamf_observed_location, jamf_reenrollment_detected_at,
+                jamf_manual_override_at, jamf_manual_override_by, jamf_manual_override_reason,
+                asm_manual_done, mail_sent
          FROM requests
          WHERE id IN ({$idList})
          ORDER BY created_at DESC, id DESC"
@@ -380,6 +386,24 @@ function load_bulk_requests($mysqli, array $ids): array
     }
 
     return $rows;
+}
+
+/** Human-readable cause for a rejected completion mail (shown in the UI and the audit). */
+function admin_mail_failure_reason(array $recipients, array $formatInvalid, string $recipientIssue, string $subject, string $body): string
+{
+    if (!$recipients) {
+        return 'Kein Empfänger angegeben.';
+    }
+    if ($formatInvalid) {
+        return 'E-Mail-Adresse ungültig: ' . implode(', ', $formatInvalid) . '.';
+    }
+    if ($recipientIssue !== '') {
+        return $recipientIssue;
+    }
+    if (trim($subject) === '' || trim($body) === '') {
+        return 'Betreff oder Nachricht ist leer.';
+    }
+    return 'Empfänger, Betreff oder Nachricht ungültig.';
 }
 
 function request_mail_recipients(array $row): array
@@ -1466,6 +1490,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $invalidRecipients = array_filter($sendRecipients, static function ($address) {
             return !filter_var($address, FILTER_VALIDATE_EMAIL);
         });
+        $formatInvalidRecipients = array_values($invalidRecipients);
+        $mailRecipientIssue = '';
         $sendRecipientList = implode(', ', $sendRecipients);
 
         $sendDevice = trim($_POST['send_device'] ?? '');
@@ -1488,6 +1514,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     );
                     if ($unauthorizedRecipients) {
                         $invalidRecipients = array_merge($invalidRecipients, $unauthorizedRecipients);
+                        $mailRecipientIssue = $requestRecipients
+                            ? 'Adresse ist an diesem Antrag nicht hinterlegt: ' . implode(', ', $unauthorizedRecipients)
+                                . '. Zulässig: ' . implode(', ', $requestRecipients) . '.'
+                            : 'Am Antrag ist keine E-Mail-Adresse hinterlegt; die Abschlussmail geht nur an Adressen aus dem Antrag.';
                     }
                 }
             }
@@ -1499,6 +1529,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
             $mailError = 'Abschlussmail gesperrt: Es braucht eine gültige Jamf-Befehlsannahme oder Verifikation und eine bestätigte ASM/ADE-Freigabe.';
         } elseif (!$sendRecipients || $invalidRecipients || $sendSubject === '' || $sendBody === '') {
+            $mailFailureReason = admin_mail_failure_reason($sendRecipients, $formatInvalidRecipients, $mailRecipientIssue, $sendSubject, $sendBody);
             if ($sendRequestId > 0) {
                 $completedBy = $currentAdminUser !== '' ? $currentAdminUser : ($isDevMode ? 'dev' : 'marc');
                 complete_request_with_mail_failure(
@@ -1508,10 +1539,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $completedBy,
                     $sendSerial,
                     $sendDevice,
-                    'Empfänger, Betreff oder Nachricht ungültig.'
+                    $mailFailureReason
                 );
             }
-            $mailError = 'E-Mail-Adresse, Betreff oder Nachricht ungültig. Der Vorgang wurde trotzdem abgeschlossen; der Mailfehler ist protokolliert.';
+            $mailError = $mailFailureReason . ($sendRequestId > 0 ? ' Der Vorgang wurde trotzdem abgeschlossen; der Mailfehler ist protokolliert.' : '');
         } elseif ($isDevMode) {
             if ($sendRequestId > 0) {
                 $completedBy = $currentAdminUser !== '' ? $currentAdminUser : 'dev';
@@ -2051,6 +2082,9 @@ $result = $mysqli->prepare(
          jamf_cleanup_state,
          jamf_cleanup_checked_at,
          jamf_reenrollment_detected_at,
+         jamf_manual_override_at,
+         jamf_manual_override_by,
+         jamf_manual_override_reason,
          jamf_unenrolled_at,
          jamf_unenroll_error,
          asm_manual_done,
@@ -2906,6 +2940,9 @@ if ($pageSerials) {
                         <span><strong>Asset-Tag</strong><?=htmlspecialchars($adminDirectPreview['asset_tag'] ?: 'nicht gesetzt')?></span>
                         <span><strong>Jamf-Status</strong><?=($adminDirectPreview['jamf_state'] ?? '') === 'trash' ? 'Papierkorb' : 'Aktiv'?></span>
                     </div>
+                    <?php if (trim((string) ($adminDirectPreview['email'] ?? '')) === ''): ?>
+                        <div class="admin-direct-warning">Jamf liefert keine E-Mail-Adresse. Bitte unten schulische oder private E-Mail eintragen – die Abschlussmail geht später nur an Adressen, die am Antrag hinterlegt sind.</div>
+                    <?php endif; ?>
                     <?php if (!empty($adminDirectPreview['school_loan_reasons'])): ?>
                         <div class="admin-direct-warning">Schulgeräte-Erkennung: <?=htmlspecialchars(implode(', ', $adminDirectPreview['school_loan_reasons']))?>. Dieser Sonderweg darf das bewusst umgehen.</div>
                     <?php endif; ?>
@@ -2937,7 +2974,7 @@ if ($pageSerials) {
                         </label>
                     <?php endif; ?>
                     <div class="admin-direct-actions">
-                        <span class="preview-subtitle"><?=(($adminDirectPreview['jamf_state'] ?? '') === 'trash') ? 'Der Antrag wird als manuell zu verifizieren angelegt. ASM/ADE und Mail bleiben gesperrt.' : 'Der Antrag erscheint danach unten in der Tabelle. Jamf, ASM/ADE und Mail laufen über die normalen Admin-Schritte.'?></span>
+                        <span class="preview-subtitle"><?=(($adminDirectPreview['jamf_state'] ?? '') === 'trash') ? 'Der Antrag wird als manuell zu verifizieren angelegt. ASM/ADE und Mail bleiben gesperrt, bis Jamf verifiziert ist oder ein Jamf-Override (Einstellungen → System → Werkzeuge) dokumentiert wurde.' : 'Der Antrag erscheint danach unten in der Tabelle. Jamf, ASM/ADE und Mail laufen über die normalen Admin-Schritte.'?></span>
                         <span class="admin-direct-action-buttons">
                             <a class="button button-secondary" href="<?=htmlspecialchars(admin_url(['page' => 1, 'export' => null]))?>">Abbrechen</a>
                             <button type="submit" class="button button-primary">Antrag anlegen</button>

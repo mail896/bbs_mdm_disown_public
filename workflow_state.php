@@ -124,10 +124,59 @@ function disown_request_has_release_basis(array $row): bool
     if ($state === DISOWN_JAMF_STATE_VERIFIED_UNMANAGED) {
         return true;
     }
+    if (disown_request_has_jamf_manual_override($row)) {
+        return true;
+    }
     $acceptedAt = trim((string) ($row['jamf_command_accepted_at'] ?? ''));
     return $acceptedAt !== '' && strtotime($acceptedAt) !== false
         && in_array($state, [DISOWN_JAMF_STATE_COMMAND_ACCEPTED,
             DISOWN_JAMF_STATE_PENDING_DEVICE, DISOWN_JAMF_STATE_MANUAL_INTERVENTION_REQUIRED], true);
+}
+
+/** A documented Critical-Mode override only counts while the device is still observed
+ * in the Jamf trash and was never seen re-enrolled. It never implies verified profile removal.
+ * @param array<string, mixed> $row
+ */
+function disown_request_has_jamf_manual_override(array $row): bool
+{
+    $overrideAt = trim((string) ($row['jamf_manual_override_at'] ?? ''));
+    return $overrideAt !== '' && strtotime($overrideAt) !== false
+        && trim((string) ($row['jamf_manual_override_by'] ?? '')) !== ''
+        && trim((string) ($row['jamf_manual_override_reason'] ?? '')) !== ''
+        && ($row['jamf_observed_location'] ?? '') === 'trash'
+        && trim((string) ($row['jamf_reenrollment_detected_at'] ?? '')) === ''
+        && in_array(disown_jamf_state_from_row($row),
+            [DISOWN_JAMF_STATE_MANUAL_INTERVENTION_REQUIRED, DISOWN_JAMF_STATE_FAILED], true);
+}
+
+/** Why a request may not receive a manual Jamf override; null means eligible.
+ * @param array<string, mixed> $row
+ */
+function disown_jamf_manual_override_block_reason(array $row): ?string
+{
+    if (($row['completed_by'] ?? '') === 'history-import') {
+        return 'Historische Importe sind ausgeschlossen.';
+    }
+    if ((int) ($row['mail_sent'] ?? 0) !== 0 || !empty($row['asm_manual_done']) || !empty($row['asm_disowned'])) {
+        return 'Der Vorgang ist bereits über den Jamf-Schritt hinaus.';
+    }
+    if (trim((string) ($row['jamf_manual_override_at'] ?? '')) !== '') {
+        return 'Für diesen Vorgang ist bereits ein Override dokumentiert.';
+    }
+    if (trim((string) ($row['jamf_reenrollment_detected_at'] ?? '')) !== '') {
+        return 'Für dieses Gerät wurde eine erneute Jamf-Anmeldung erkannt.';
+    }
+    if (disown_request_has_release_basis($row)) {
+        return 'Der Vorgang hat bereits eine reguläre Freigabegrundlage; kein Override nötig.';
+    }
+    if (!in_array(disown_jamf_state_from_row($row),
+        [DISOWN_JAMF_STATE_MANUAL_INTERVENTION_REQUIRED, DISOWN_JAMF_STATE_FAILED], true)) {
+        return 'Nur Vorgänge mit Jamf-Status „manuell prüfen“ oder „fehlgeschlagen“ sind zulässig.';
+    }
+    if (($row['jamf_observed_location'] ?? '') !== 'trash' || trim((string) ($row['jamf_trash_observed_at'] ?? '')) === '') {
+        return 'Das Gerät wurde von DISOWN nicht im Jamf-Trash beobachtet.';
+    }
+    return null;
 }
 
 /** @param array<string, mixed> $observation */
