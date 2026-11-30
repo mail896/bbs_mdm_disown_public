@@ -11,7 +11,7 @@ Current rules, migration, cron and tests: [Apple release and Jamf cleanup](docs/
 ## Status
 
 - Version: `2.6`
-- Date: `20 October 2026`
+- Date: `30 November 2026`
 - Production path: `/var/www/sicher.bbs-einbeck.de/disown`
 - Development path: `/var/www/sicher.bbs-einbeck.de/disown-dev`
 - Public demo: sanitized variant without credentials and without local project-state files
@@ -22,6 +22,7 @@ Current rules, migration, cron and tests: [Apple release and Jamf cleanup](docs/
 - Guard page for school-owned loaner/cart devices so they cannot be released accidentally.
 - Admin portal with calmer auto-search, status filters, bulk workflow, metrics, rolling 12-month view and Jamf license estimate.
 - Admin special release for defective devices by serial number, with explicit single-device review and without bypassing WebClip or bulk safeguards.
+- Jamf override for devices that were moved to the Jamf trash manually before DISOWN could act: Settings → System → Tools, only with Critical Mode, a reason, explicit confirmation and a read-only Jamf re-check; DISOWN never writes to Jamf and the override becomes void if the device shows up active again.
 - Release broker status including ADE token expiration in the admin dashboard.
 - State-based Jamf unenroll with strict response validation, a read-only post-condition, pending/retry handling and reenrollment detection.
 - Automated ASM/ADE release through the Apple School Manager Public API and a local NanoDEP release broker.
@@ -71,6 +72,8 @@ The legacy database column `asm_manual_done` is kept for compatibility. Since ve
 ## Admin Special Release
 
 The rare special path for defective devices is placed at the bottom of the admin portal above the footer. Admins first check the serial number against Jamf, review the name and mail addresses, and then create only a local request. Jamf unenroll, ASM/ADE release and completion mail continue through the normal table row.
+
+If Jamf provides no email address, the preview says so: the completion mail can only go to addresses stored on the request. If a defective device was already in the Jamf trash before DISOWN acted, Jamf can no longer be verified; an admin then documents a Jamf override under Settings → System → Tools and continues with “Freigabe fortsetzen” in the table row.
 
 Only this admin-only path may intentionally bypass the school-device blocker. WebClip requests, normal requests and bulk processing remain protected against school-owned loaner/cart devices.
 
@@ -184,6 +187,7 @@ Then install the read-only reenrollment cron check and run the 2.6 DEV tests lis
 ## History
 
 - `2.6`: verifiable Jamf state machine with pending/retry/manual states, asynchronous completion, safe bulk gating, automatic ASM/ADE continuation only after verification, non-blocking mail failures and read-only reenrollment detection.
+- `2.6` maintenance 2026-11-30: Jamf override for manually trashed devices (Critical Mode, reason, audit `JAMF_MANUAL_OVERRIDE`, migration `20261130_add_jamf_manual_override.php`); rejected completion mails name the real cause (e.g. address not stored on the request); admin special release warns when Jamf provides no email address; ADE sync logs timestamps and no longer aborts on single-device errors.
 - `2.4`: settings portal for email push, SMTP, jobs, security and system operations; Critical Mode protects root-helper actions with a separate password, short lifetime and audit logging.
 - `2.4` maintenance: Completely untouched accidental requests can only be deleted from Settings → System → Tools with Critical Mode, request ID and explicit confirmation while retaining an audit record.
 - `2.4` maintenance 2026-08-21: Informational push-mail events no longer count as request processing for deletion eligibility. Workflow state, errors, linked cases and every audit action not explicitly allowed still block deletion.

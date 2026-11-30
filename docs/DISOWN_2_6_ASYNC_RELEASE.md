@@ -48,6 +48,7 @@ Zuerst DEV testen; vor PROD Code und Datenbank sichern. Migration ist additiv un
 ```sh
 php migrations/20261017_add_jamf_unenroll_state.php
 php migrations/20261020_add_jamf_cleanup.php
+php migrations/20261130_add_jamf_manual_override.php
 php scripts/check_jamf_cleanup.php --dry-run --limit=25
 ```
 
@@ -66,6 +67,8 @@ php tests/test_disown_26_block2.php
 php tests/test_disown_26_block3.php
 php tests/test_disown_26_workflow_store.php
 php tests/test_disown_async_cleanup.php
+php tests/test_jamf_manual_override.php
+php tests/test_admin_mail_reason.php
 php tests/test_admin_case_ui.php
 node tests/test_admin_async_ui.js
 php scripts/smoke_check.php
@@ -74,6 +77,24 @@ php scripts/smoke_check.php
 Tests verwenden verbindungsgebundene temporäre Tabellen und injizierte Jamf-/Apple-Antworten. Abgedeckt: schnelle Bestätigung ohne zweiten POST, Offline-Befehlsannahme, Apple-Fehler, manuelle Mail, Bulk-Isolation, Zeitpunkte, späterer Trash mit veralteten Feldern, echte spätere Verifikation, Lookup-Ausfall und Seriennummernwechsel.
 
 Rollback: neuen Cron deaktivieren und gesicherten Code zurückspielen. Additive Spalten können bleiben. Tatsächliche Apple-Freigaben sind dadurch nicht rückgängig gemacht und dürfen nicht durch einen DB-Rollback verborgen werden. Mailvorlagen/Audits erhalten.
+
+## Jamf-Override für manuell getrashte Geräte (2026-11-30)
+
+Wurde ein Gerät schon vor DISOWN manuell in den Jamf-Trash verschoben (typisch: defektes Gerät über die Admin-Sonderfreigabe), gibt es weder eine Befehlsannahme noch eine verifizierbare Profilentfernung. Solche Vorgänge können unter Einstellungen → System → Werkzeuge mit einem Override fortgesetzt werden:
+
+- nur mit aktivem Critical Mode, Antrag-ID, Begründung (10–500 Zeichen) und ausdrücklicher Bestätigung;
+- DISOWN liest Jamf unmittelbar vorher erneut read-only: nicht aktiv, im Trash vorhanden; es schreibt nichts nach Jamf;
+- gespeichert werden Zeitpunkt, Admin und Begründung; Audit `JAMF_MANUAL_OVERRIDE` bzw. `JAMF_MANUAL_OVERRIDE_DENIED`;
+- der Jamf-Status wird nicht auf verifiziert gesetzt; der Override verfällt, sobald das Gerät wieder aktiv beobachtet oder eine Wiederanmeldung erkannt wird;
+- ausgeschlossen sind historische Importe, Vorgänge mit Mail oder abgeschlossenem ASM-Schritt, Vorgänge mit regulärer Freigabegrundlage und ein zweiter Override.
+
+Migration (additiv, wiederholbar):
+
+```sh
+php migrations/20261130_add_jamf_manual_override.php
+```
+
+Test: `php tests/test_jamf_manual_override.php` (temporäre Tabellen, injizierte Jamf-Beobachtungen; prüft auch, dass jede Spaltenliste im Adminportal die Override-Felder lädt).
 
 ## Herstellergrundlagen
 
